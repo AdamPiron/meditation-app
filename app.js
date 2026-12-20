@@ -129,15 +129,78 @@
     return (state.breathingLevel / 100) * breathingGain;
   }
 
+  // ===================== Web Audio routing (iPhone / iPad) =====================
+  //
+  // iOS Safari ignores writes to <audio>.volume -- it's fixed at 1 and only the
+  // hardware buttons change it -- so the sliders and end-of-session fades
+  // would do nothing there. On such browsers each <audio> element is routed
+  // through a Web Audio GainNode instead, whose gain *can* be changed. Other
+  // browsers keep plain element volume, which also keeps audio working when
+  // the page is opened from a file:// URL (Web Audio silences those).
+  let audioCtx = null;
+  const gainNodes = new Map();
+
+  function elementVolumeIsLocked() {
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isIOS) return true;
+    const probe = document.createElement('audio');
+    probe.volume = 0.5;
+    return probe.volume !== 0.5;
+  }
+
+  // Must run inside a user gesture (the Start tap) so the context may start.
+  function setupWebAudio() {
+    if (audioCtx) { resumeAudioContext(); return; }
+    if (location.protocol === 'file:' || !elementVolumeIsLocked()) return;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    try {
+      // Play like a media app: keep sounding with the ring/silent switch on.
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+      audioCtx = new Ctx();
+      [els.audioAmbient, els.audioBreathing].forEach((el) => {
+        const gain = audioCtx.createGain();
+        audioCtx.createMediaElementSource(el).connect(gain).connect(audioCtx.destination);
+        gainNodes.set(el, gain);
+      });
+    } catch (e) {
+      // Fall back to element volume (no-op on iOS, but audio still plays).
+      audioCtx = null;
+      gainNodes.clear();
+      return;
+    }
+    resumeAudioContext();
+  }
+
+  function resumeAudioContext() {
+    if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+  }
+
+  // iOS suspends ("interrupts") the context on calls, Siri, or when the tab
+  // is backgrounded -- pick it back up as soon as we're visible again.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.screen === 'session') resumeAudioContext();
+  });
+
+  function setElementVolume(el, volume) {
+    const gain = gainNodes.get(el);
+    if (gain) {
+      gain.gain.value = volume;
+    } else {
+      el.volume = volume;
+    }
+  }
+
   function applyAmbientVolume() {
-    els.audioAmbient.volume = ambientVolume();
+    setElementVolume(els.audioAmbient, ambientVolume());
     if (hasBgVideo() && ytPlayer && typeof ytPlayer.setVolume === 'function') {
       ytPlayer.setVolume(videoVolume());
     }
   }
 
   function applyBreathingVolume() {
-    els.audioBreathing.volume = breathingVolume();
+    setElementVolume(els.audioBreathing, breathingVolume());
   }
 
   function loadVolumeLevels() {
@@ -249,6 +312,7 @@
   // our own playback right as the video starts so it reclaims focus.
   function reclaimAudioFocus() {
     if (state.screen !== 'session' || state.isPaused) return;
+    resumeAudioContext();
     els.audioBreathing.play().catch(() => {});
     if (!hasBgVideo() || isBgVideoMuted()) {
       els.audioAmbient.play().catch(() => {});
@@ -310,7 +374,7 @@
     // A muted video already has the local loop playing underneath it -- leave it alone.
     if (!state.isPaused && !isBgVideoMuted()) {
       els.audioAmbient.src = `assets/sounds/${state.selectedSound}.mp3`;
-      els.audioAmbient.volume = ambientVolume();
+      setElementVolume(els.audioAmbient, ambientVolume());
       els.audioAmbient.currentTime = 0;
       els.audioAmbient.play().catch(() => {});
     }
@@ -512,6 +576,7 @@
 
   els.startBtn.addEventListener('click', () => {
     if (state.durationMinutes <= 0) return;
+    setupWebAudio();
     startCountdown();
   });
 
@@ -663,13 +728,13 @@
     // Muted videos are silent, so the local loop plays underneath them instead.
     if (!hasBgVideo() || isBgVideoMuted()) {
       els.audioAmbient.src = `assets/sounds/${state.selectedSound}.mp3`;
-      els.audioAmbient.volume = ambientVolume();
+      setElementVolume(els.audioAmbient, ambientVolume());
       els.audioAmbient.currentTime = 0;
       els.audioAmbient.play().catch(() => {});
     }
 
     els.audioBreathing.src = 'assets/sounds/breathing-pacer.mp3';
-    els.audioBreathing.volume = breathingVolume();
+    setElementVolume(els.audioBreathing, breathingVolume());
     els.audioBreathing.playbackRate = BREATHING_PLAYBACK_RATE;
     els.audioBreathing.currentTime = 0;
     els.audioBreathing.play().catch(() => {});
@@ -718,10 +783,10 @@
     breathingGain = 1;
     pauseEl(els.audioAmbient);
     els.audioAmbient.currentTime = 0;
-    els.audioAmbient.volume = ambientVolume();
+    setElementVolume(els.audioAmbient, ambientVolume());
     pauseEl(els.audioBreathing);
     els.audioBreathing.currentTime = 0;
-    els.audioBreathing.volume = breathingVolume();
+    setElementVolume(els.audioBreathing, breathingVolume());
     stopBgVideo();
   }
 
@@ -816,6 +881,7 @@
   // ===================== Pause =====================
 
   function togglePause() {
+    resumeAudioContext();
     if (state.isPaused) resumeSession();
     else pauseSession();
   }
