@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="styles.css?v=c84f2ae" />
+<link rel="stylesheet" href="styles.css?v=volume1" />
 </head>
 <body>
 
@@ -132,7 +132,26 @@
       </svg>
       <span id="video-tap-label">Tap video</span>
     </button>
+    <button class="btn-volume" id="volume-btn" type="button" aria-expanded="false" aria-controls="volume-panel" aria-label="Volume">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+        <path d="M2 6h2.5L8 3v10L4.5 10H2z"></path>
+        <path d="M10.5 5.2a4 4 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path>
+        <path d="M12.4 3.4a6.5 6.5 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path>
+      </svg>
+      <span>Volume</span>
+    </button>
     <button class="btn-stop" id="stop-btn" type="button">Stop</button>
+
+    <div class="volume-panel" id="volume-panel" hidden>
+      <label class="volume-row">
+        <span class="volume-label">Background<span class="volume-value tabular" id="volume-background-value">60%</span></span>
+        <input class="volume-slider" id="volume-background" type="range" min="0" max="100" step="1" value="60" />
+      </label>
+      <label class="volume-row">
+        <span class="volume-label">Breathing<span class="volume-value tabular" id="volume-breathing-value">40%</span></span>
+        <input class="volume-slider" id="volume-breathing" type="range" min="0" max="100" step="1" value="40" />
+      </label>
+    </div>
   </div>
 
   <div class="progress-row">
@@ -165,6 +184,6 @@
   <audio id="audio-breathing" loop preload="none"></audio>
 </section>
 
-<script src="app.js?v=c84f2ae"></script>
+<script src="app.js?v=volume1"></script>
 </body>
 </html>

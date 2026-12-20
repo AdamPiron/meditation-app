@@ -20,6 +20,12 @@
   const AMBIENT_FADE_LEAD_SECONDS = BREATHING_FADE_DURATION_SECONDS + AMBIENT_FADE_DURATION_SECONDS;
   const AMBIENT_FADE_STEP_MS = 100;
   const VIDEO_VOLUME = 50; // 0-100, mixed under the cardiac coherence pacer
+  // In-session volume sliders (0-100). The defaults reproduce the original
+  // mix; 100 means the element's full volume. The video background follows
+  // the "Background" slider, scaled so its default lands on VIDEO_VOLUME.
+  const VOLUME_STORAGE_KEY = 'meditation-volumes';
+  const DEFAULT_BACKGROUND_LEVEL = Math.round(AMBIENT_VOLUME * 100);
+  const DEFAULT_BREATHING_LEVEL = Math.round(BREATHING_VOLUME * 100);
 
   // Sounds with a YouTube video background instead of photo backgrounds.
   const SOUND_VIDEO_IDS = { sea: 'vLSTcAdy1Bk', fireplace: '36Z9CtcNCvw', 'tropical-beach': 'nJ1hNvRDVeE', 'canadian-forest': 'iqMTypPc62w', 'british-library': 'wmsanwB-z-0', forest: 'ZkEO4RpZM40' };
@@ -42,6 +48,9 @@
     showStopConfirm: false,
     isPaused: false,
     videoUnavailable: false,
+    backgroundLevel: DEFAULT_BACKGROUND_LEVEL,
+    breathingLevel: DEFAULT_BREATHING_LEVEL,
+    showVolumePanel: false,
   };
 
   const els = {
@@ -77,6 +86,12 @@
     endBtn: document.getElementById('end-btn'),
     audioAmbient: document.getElementById('audio-ambient'),
     audioBreathing: document.getElementById('audio-breathing'),
+    volumeBtn: document.getElementById('volume-btn'),
+    volumePanel: document.getElementById('volume-panel'),
+    volumeBackground: document.getElementById('volume-background'),
+    volumeBreathing: document.getElementById('volume-breathing'),
+    volumeBackgroundValue: document.getElementById('volume-background-value'),
+    volumeBreathingValue: document.getElementById('volume-breathing-value'),
   };
 
   let countdownTimer = null;
@@ -92,6 +107,96 @@
   let breathingFadeTimer = null;
   let breathingFadeStarted = false;
   let breathingFadeComplete = false;
+  // End-of-session fade multipliers (1 = no fade, 0 = silent). The actual
+  // element volume is always slider level x fade gain, so moving a slider
+  // mid-fade keeps the fade going from the new level.
+  let ambientGain = 1;
+  let breathingGain = 1;
+
+  // ===================== Volume =====================
+
+  function ambientVolume() {
+    return (state.backgroundLevel / 100) * ambientGain;
+  }
+
+  function videoVolume() {
+    if (isBgVideoMuted()) return 0;
+    const level = state.backgroundLevel * (VIDEO_VOLUME / DEFAULT_BACKGROUND_LEVEL);
+    return Math.min(100, Math.round(level * ambientGain));
+  }
+
+  function breathingVolume() {
+    return (state.breathingLevel / 100) * breathingGain;
+  }
+
+  function applyAmbientVolume() {
+    els.audioAmbient.volume = ambientVolume();
+    if (hasBgVideo() && ytPlayer && typeof ytPlayer.setVolume === 'function') {
+      ytPlayer.setVolume(videoVolume());
+    }
+  }
+
+  function applyBreathingVolume() {
+    els.audioBreathing.volume = breathingVolume();
+  }
+
+  function loadVolumeLevels() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(VOLUME_STORAGE_KEY) || '{}');
+      if (Number.isFinite(saved.background)) state.backgroundLevel = clampLevel(saved.background);
+      if (Number.isFinite(saved.breathing)) state.breathingLevel = clampLevel(saved.breathing);
+    } catch (e) { /* storage unavailable -- keep defaults */ }
+  }
+
+  function saveVolumeLevels() {
+    try {
+      localStorage.setItem(VOLUME_STORAGE_KEY, JSON.stringify({
+        background: state.backgroundLevel,
+        breathing: state.breathingLevel,
+      }));
+    } catch (e) { /* storage unavailable -- levels just won't persist */ }
+  }
+
+  function clampLevel(v) {
+    return Math.max(0, Math.min(100, Math.round(v)));
+  }
+
+  function renderVolumeControls() {
+    els.volumeBackground.value = state.backgroundLevel;
+    els.volumeBreathing.value = state.breathingLevel;
+    els.volumeBackgroundValue.textContent = `${state.backgroundLevel}%`;
+    els.volumeBreathingValue.textContent = `${state.breathingLevel}%`;
+    els.volumeBackground.style.setProperty('--fill', `${state.backgroundLevel}%`);
+    els.volumeBreathing.style.setProperty('--fill', `${state.breathingLevel}%`);
+  }
+
+  function setVolumePanelOpen(open) {
+    state.showVolumePanel = open;
+    els.volumePanel.hidden = !open;
+    els.volumeBtn.setAttribute('aria-expanded', String(open));
+    els.screens.session.classList.toggle('volume-open', open);
+    if (open) resetIdleHideTimer();
+  }
+
+  els.volumeBtn.addEventListener('click', () => {
+    setVolumePanelOpen(!state.showVolumePanel);
+  });
+
+  els.volumeBackground.addEventListener('input', () => {
+    state.backgroundLevel = clampLevel(Number(els.volumeBackground.value));
+    renderVolumeControls();
+    applyAmbientVolume();
+    saveVolumeLevels();
+    resetIdleHideTimer();
+  });
+
+  els.volumeBreathing.addEventListener('input', () => {
+    state.breathingLevel = clampLevel(Number(els.volumeBreathing.value));
+    renderVolumeControls();
+    applyBreathingVolume();
+    saveVolumeLevels();
+    resetIdleHideTimer();
+  });
 
   const IDLE_HIDE_DELAY_MS = 3000;
   let idleHideTimer = null;
@@ -100,6 +205,7 @@
     els.screens.session.classList.remove('is-idle');
     clearTimeout(idleHideTimer);
     idleHideTimer = setTimeout(() => {
+      if (state.showVolumePanel) return;
       els.screens.session.classList.add('is-idle');
     }, IDLE_HIDE_DELAY_MS);
   }
@@ -204,7 +310,7 @@
     // A muted video already has the local loop playing underneath it -- leave it alone.
     if (!state.isPaused && !isBgVideoMuted()) {
       els.audioAmbient.src = `assets/sounds/${state.selectedSound}.mp3`;
-      els.audioAmbient.volume = ambientFadeStarted ? 0 : AMBIENT_VOLUME;
+      els.audioAmbient.volume = ambientVolume();
       els.audioAmbient.currentTime = 0;
       els.audioAmbient.play().catch(() => {});
     }
@@ -263,7 +369,7 @@
     const videoId = SOUND_VIDEO_IDS[sound];
     if (!videoId) return;
     const startSeconds = SOUND_VIDEO_START_SECONDS[sound] || 0;
-    const volume = SOUND_VIDEO_MUTED[sound] ? 0 : VIDEO_VOLUME;
+    const volume = videoVolume();
     ensureYtPlayer(videoId, startSeconds, volume, (player) => {
       player.setVolume(volume);
       player.playVideo();
@@ -540,7 +646,11 @@
     ambientFadeComplete = false;
     breathingFadeStarted = false;
     breathingFadeComplete = false;
+    ambientGain = 1;
+    breathingGain = 1;
     els.stopScrim.hidden = true;
+    setVolumePanelOpen(false);
+    renderVolumeControls();
     els.progressFill.style.width = '0%';
     setPauseButtonState(false);
 
@@ -553,13 +663,13 @@
     // Muted videos are silent, so the local loop plays underneath them instead.
     if (!hasBgVideo() || isBgVideoMuted()) {
       els.audioAmbient.src = `assets/sounds/${state.selectedSound}.mp3`;
-      els.audioAmbient.volume = AMBIENT_VOLUME;
+      els.audioAmbient.volume = ambientVolume();
       els.audioAmbient.currentTime = 0;
       els.audioAmbient.play().catch(() => {});
     }
 
     els.audioBreathing.src = 'assets/sounds/breathing-pacer.mp3';
-    els.audioBreathing.volume = BREATHING_VOLUME;
+    els.audioBreathing.volume = breathingVolume();
     els.audioBreathing.playbackRate = BREATHING_PLAYBACK_RATE;
     els.audioBreathing.currentTime = 0;
     els.audioBreathing.play().catch(() => {});
@@ -604,12 +714,14 @@
     if (breathingFadeTimer) { clearInterval(breathingFadeTimer); breathingFadeTimer = null; }
     if (ytStartTimeoutTimer) { clearTimeout(ytStartTimeoutTimer); ytStartTimeoutTimer = null; }
     if (ytStartPollTimer) { clearInterval(ytStartPollTimer); ytStartPollTimer = null; }
+    ambientGain = 1;
+    breathingGain = 1;
     pauseEl(els.audioAmbient);
     els.audioAmbient.currentTime = 0;
-    els.audioAmbient.volume = AMBIENT_VOLUME;
+    els.audioAmbient.volume = ambientVolume();
     pauseEl(els.audioBreathing);
     els.audioBreathing.currentTime = 0;
-    els.audioBreathing.volume = BREATHING_VOLUME;
+    els.audioBreathing.volume = breathingVolume();
     stopBgVideo();
   }
 
@@ -620,8 +732,8 @@
   // pacer does rather than the two fading together.
   function fadeOutAmbient() {
     if (ambientFadeTimer) return;
-    const hasVideo = hasBgVideo() && !isBgVideoMuted();
-    const ambientStart = hasVideo ? VIDEO_VOLUME : els.audioAmbient.volume;
+    // Resume mid-fade restarts from the gain left behind.
+    const gainStart = ambientGain;
     const steps = (AMBIENT_FADE_DURATION_SECONDS * 1000) / AMBIENT_FADE_STEP_MS;
     let stepsTaken = 0;
 
@@ -632,20 +744,17 @@
         clearInterval(ambientFadeTimer);
         ambientFadeTimer = null;
         ambientFadeComplete = true;
-        if (hasVideo) {
+        ambientGain = 0;
+        applyAmbientVolume();
+        if (hasBgVideo() && !isBgVideoMuted()) {
           pauseBgVideo();
         } else {
           pauseEl(els.audioAmbient);
-          els.audioAmbient.volume = 0;
         }
         return;
       }
-      const level = ambientStart * fadeCurve(remaining);
-      if (hasVideo) {
-        if (ytPlayer) ytPlayer.setVolume(Math.round(level));
-      } else {
-        els.audioAmbient.volume = level;
-      }
+      ambientGain = gainStart * fadeCurve(remaining);
+      applyAmbientVolume();
     }, AMBIENT_FADE_STEP_MS);
   }
 
@@ -661,9 +770,9 @@
   // of the session -- starts after the ambient/video fade has already finished.
   function fadeOutBreathing() {
     if (breathingFadeTimer) return;
-    // Resume mid-fade restarts from the volume left behind, so rescale the
+    // Resume mid-fade restarts from the gain left behind, so rescale the
     // curve to that level instead of jumping back up to the full volume.
-    const breathingStart = els.audioBreathing.volume;
+    const gainStart = breathingGain;
     const steps = (BREATHING_FADE_DURATION_SECONDS * 1000) / AMBIENT_FADE_STEP_MS;
     let stepsTaken = 0;
 
@@ -674,10 +783,12 @@
         clearInterval(breathingFadeTimer);
         breathingFadeTimer = null;
         breathingFadeComplete = true;
-        els.audioBreathing.volume = 0;
+        breathingGain = 0;
+        applyBreathingVolume();
         return;
       }
-      els.audioBreathing.volume = breathingStart * fadeCurve(remaining);
+      breathingGain = gainStart * fadeCurve(remaining);
+      applyBreathingVolume();
     }, AMBIENT_FADE_STEP_MS);
   }
 
@@ -697,6 +808,7 @@
     state.showStopConfirm = false;
     state.isPaused = false;
     setPauseButtonState(false);
+    setVolumePanelOpen(false);
     els.stopScrim.hidden = true;
     showScreen('landing');
   }
@@ -720,6 +832,11 @@
     if (state.showStopConfirm) return;
     if (e.target.closest('.session-controls')) return;
     if (e.target.closest('.modal-scrim')) return;
+    // With the volume panel open, a tap outside it just closes the panel.
+    if (state.showVolumePanel) {
+      setVolumePanelOpen(false);
+      return;
+    }
     togglePause();
   });
 
@@ -742,6 +859,8 @@
   // ===================== Init =====================
 
   function init() {
+    loadVolumeLevels();
+    renderVolumeControls();
     renderStepper();
     setDurationOption('10');
     setSelectedSound('forest');
