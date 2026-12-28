@@ -5,10 +5,11 @@
   const PHOTO_INTERVAL_MS = 60 * 1000;
   const AMBIENT_VOLUME = 0.6;
   const BREATHING_VOLUME = 0.4;
-  // The pacer loop holds 5 breath cycles in 55.03s, i.e. ~11.0s per inhale/exhale
-  // cycle. Slowing playback by this ratio stretches each cycle to ~12.0s, giving
-  // a full second more per cycle without touching the audio file.
-  const BREATHING_PLAYBACK_RATE = 11.006 / 12.006;
+  // The pacer file holds 5 breath cycles of 12s each and must play at its native
+  // rate: with playbackRate != 1 the browser time-stretches in real time, which
+  // sounds choppy on iPhone. To change the pace, re-render the file instead.
+  // Bump the version when the file changes so no stale cached copy is used.
+  const BREATHING_SRC = 'assets/sounds/breathing-pacer.mp3?v=12s';
   // The ambient/video background fades out first, then -- once it's silent --
   // the breathing pacer fades out on its own tail so the two never fade in
   // lockstep. AMBIENT_FADE_LEAD_SECONDS is when the ambient fade begins
@@ -733,9 +734,8 @@
       els.audioAmbient.play().catch(() => {});
     }
 
-    els.audioBreathing.src = 'assets/sounds/breathing-pacer.mp3';
+    els.audioBreathing.src = BREATHING_SRC;
     setElementVolume(els.audioBreathing, breathingVolume());
-    els.audioBreathing.playbackRate = BREATHING_PLAYBACK_RATE;
     els.audioBreathing.currentTime = 0;
     els.audioBreathing.play().catch(() => {});
 
