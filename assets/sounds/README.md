@@ -2,7 +2,7 @@
 
 Drop these files in exactly named this way:
 
-- breathing-pacer.mp3 — looping 5s inhale / 5s exhale pacer track, plays throughout every session
+- breathing-pacer.mp3 — looping pacer track (5 inhale/exhale cycles of 12s each, 60s total), played at its native speed (never via `playbackRate`, which sounds choppy on iPhone); plays throughout every session
 - forest.mp3, sea.mp3, fireplace.mp3, tropical-beach.mp3, canadian-forest.mp3, british-library.mp3 — looping ambient tracks (~1 minute each, looped seamlessly), one plays throughout the session matching the chosen sound
 
 These are the tracks used in **"No video" mode** (the default, and the only option for sounds without a mapped YouTube video). When the landing screen's Background switch is set to **"Video"** and the chosen sound has a YouTube video mapped (see `SOUND_VIDEO_IDS` in `app.js`), the session uses that video's own audio instead and skips these local loops entirely — unless the sound is listed in `SOUND_VIDEO_MUTED` in `app.js`, in which case the video's audio is muted and the local loop plays underneath it instead.
